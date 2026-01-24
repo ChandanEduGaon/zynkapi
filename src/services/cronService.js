@@ -5,19 +5,19 @@ class CronService {
   constructor(io) {
     this.io = io;
     this.GENERATE_HOUR = 20; // 8 PM
-    this.REVEAL_HOUR = 21;   // 9 PM
+    this.REVEAL_HOUR = 21; // 9 PM
     this.TOTAL_DIGITS = 7;
   }
 
   // Generate unique period ID: YYYYMMDD + sequence number (001, 002, etc.)
   async generatePeriodId() {
-    const today = new Date().toISOString().split('T')[0].replace(/-/g, '');
+    const today = new Date().toISOString().split("T")[0].replace(/-/g, "");
 
     const [existing] = await db.pool.query(
       `SELECT period_id FROM daily_draws
        WHERE period_id LIKE ?
        ORDER BY period_id DESC LIMIT 1`,
-      [`${today}%`]
+      [`${today}%`],
     );
 
     let sequence = 1;
@@ -26,12 +26,12 @@ class CronService {
       sequence = lastSequence + 1;
     }
 
-    return `${today}${String(sequence).padStart(3, '0')}`;
+    return `${today}${String(sequence).padStart(3, "0")}`;
   }
 
   // Generate random 7-digit winning number
   generateWinningNumber() {
-    return String(Math.floor(Math.random() * 10000000)).padStart(7, '0');
+    return String(Math.floor(Math.random() * 10000000)).padStart(7, "0");
   }
 
   // Calculate revealed digits based on current time (8 PM to 9 PM = 7 digits)
@@ -54,7 +54,8 @@ class CronService {
     // Between 8 PM and 9 PM - progressive reveal
     // First digit shows immediately at 8 PM, remaining 6 digits over 60 minutes
     // 60 minutes / 6 remaining digits = 10 minutes per digit
-    const minutesSince8PM = (currentHour - this.GENERATE_HOUR) * 60 + currentMinutes;
+    const minutesSince8PM =
+      (currentHour - this.GENERATE_HOUR) * 60 + currentMinutes;
     const secondsSince8PM = minutesSince8PM * 60 + currentSeconds;
 
     // Total seconds in reveal period (1 hour), 6 remaining digits after first
@@ -98,7 +99,9 @@ class CronService {
     today8PM.setHours(this.GENERATE_HOUR, 0, 0, 0);
 
     // Next digit time: (currentRevealedDigits - 1) * secondsPerDigit since first is immediate
-    const nextDigitRevealTime = new Date(today8PM.getTime() + (currentRevealedDigits) * secondsPerDigit * 1000);
+    const nextDigitRevealTime = new Date(
+      today8PM.getTime() + currentRevealedDigits * secondsPerDigit * 1000,
+    );
     return Math.max(0, Math.floor((nextDigitRevealTime - now) / 1000));
   }
 
@@ -107,47 +110,49 @@ class CronService {
     try {
       const periodId = await this.generatePeriodId();
       const winningNumber = this.generateWinningNumber();
-      const today = new Date().toISOString().split('T')[0];
+      const today = new Date().toISOString().split("T")[0];
 
       // First, complete any active/revealing draws
       await db.pool.query(
         `UPDATE daily_draws SET status = 'completed', revealed_digits = 7, completed_at = NOW()
-         WHERE status IN ('active', 'revealing')`
+         WHERE status IN ('active', 'revealing')`,
       );
 
       // Create new draw with 'pending' status
       const [result] = await db.pool.query(
         `INSERT INTO daily_draws (period_id, draw_date, winning_number, status, revealed_digits, generate_time, result_time)
          VALUES (?, ?, ?, 'pending', 0, '20:00:00', '21:00:00')`,
-        [periodId, today, winningNumber]
+        [periodId, today, winningNumber],
       );
 
       // Update current period in settings
       await db.pool.query(
         `UPDATE settings SET setting_value = ? WHERE setting_key = 'current_period_id'`,
-        [periodId]
+        [periodId],
       );
 
-      console.log(`[CRON] New draw created - Period: ${periodId}, Status: pending`);
+      console.log(
+        `[CRON] New draw created - Period: ${periodId}, Status: pending`,
+      );
 
       // Broadcast new draw event
       if (this.io) {
-        this.io.emit('draw:new', {
+        this.io.emit("draw:new", {
           periodId,
-          status: 'pending',
-          message: 'New draw created! Revealing starts now.'
+          status: "pending",
+          message: "New draw created! Revealing starts now.",
         });
       }
 
       // Immediately start revealing (change to 'revealing' status)
       await db.pool.query(
         `UPDATE daily_draws SET status = 'revealing' WHERE id = ?`,
-        [result.insertId]
+        [result.insertId],
       );
 
       return { periodId, winningNumber, drawId: result.insertId };
     } catch (error) {
-      console.error('[CRON] Error creating new draw:', error);
+      console.error("[CRON] Error creating new draw:", error);
       throw error;
     }
   }
@@ -157,11 +162,11 @@ class CronService {
     try {
       // Get current revealing draw
       const [draws] = await db.pool.query(
-        `SELECT * FROM daily_draws WHERE status = 'revealing' ORDER BY created_at DESC LIMIT 1`
+        `SELECT * FROM daily_draws WHERE status = 'revealing' ORDER BY created_at DESC LIMIT 1`,
       );
 
       if (draws.length === 0) {
-        console.log('[CRON] No revealing draw to complete');
+        console.log("[CRON] No revealing draw to complete");
         return null;
       }
 
@@ -170,26 +175,28 @@ class CronService {
       // Update to completed with all digits revealed
       await db.pool.query(
         `UPDATE daily_draws SET status = 'completed', revealed_digits = 7, completed_at = NOW() WHERE id = ?`,
-        [draw.id]
+        [draw.id],
       );
 
       // Process winners
       await this.processWinners(draw);
 
-      console.log(`[CRON] Draw completed - Period: ${draw.period_id}, Winning: ${draw.winning_number}`);
+      console.log(
+        `[CRON] Draw completed - Period: ${draw.period_id}, Winning: ${draw.winning_number}`,
+      );
 
       // Broadcast completion
       if (this.io) {
-        this.io.emit('draw:complete', {
+        this.io.emit("draw:complete", {
           periodId: draw.period_id,
           winningNumber: draw.winning_number,
-          status: 'completed'
+          status: "completed",
         });
       }
 
       return draw;
     } catch (error) {
-      console.error('[CRON] Error completing draw:', error);
+      console.error("[CRON] Error completing draw:", error);
       throw error;
     }
   }
@@ -213,7 +220,7 @@ class CronService {
          FROM numbers n
          JOIN users u ON n.owner_id = u.id
          WHERE n.number = ?`,
-        [winningNumber]
+        [winningNumber],
       );
 
       // Find near matches (same prefix, different last digit: 0-9 except winning digit)
@@ -222,7 +229,7 @@ class CronService {
          FROM numbers n
          JOIN users u ON n.owner_id = u.id
          WHERE n.number LIKE ? AND n.number != ?`,
-        [`${prefix}_`, winningNumber]
+        [`${prefix}_`, winningNumber],
       );
 
       if (exactMatches.length === 0 && nearMatches.length === 0) {
@@ -235,27 +242,29 @@ class CronService {
         await db.pool.query(
           `INSERT INTO winners (draw_id, user_id, number_id, period_id, matching_digits, prize_amount)
            VALUES (?, ?, ?, ?, 7, ?)`,
-          [draw.id, winner.user_id, winner.id, draw.period_id, exactMatchPrize]
+          [draw.id, winner.user_id, winner.id, draw.period_id, exactMatchPrize],
         );
 
         await db.pool.query(
           `UPDATE users SET balance = balance + ?, total_earned = total_earned + ? WHERE id = ?`,
-          [exactMatchPrize, exactMatchPrize, winner.user_id]
+          [exactMatchPrize, exactMatchPrize, winner.user_id],
         );
 
         await db.pool.query(
           `UPDATE numbers SET times_won = times_won + 1, last_won_date = ? WHERE id = ?`,
-          [draw.draw_date, winner.id]
+          [draw.draw_date, winner.id],
         );
 
-        console.log(`[CRON] Exact match winner: User ${winner.user_id}, Prize: ${exactMatchPrize}`);
+        console.log(
+          `[CRON] Exact match winner: User ${winner.user_id}, Prize: ${exactMatchPrize}`,
+        );
 
         if (this.io) {
-          this.io.to(`user:${winner.user_id}`).emit('prize:won', {
+          this.io.to(`user:${winner.user_id}`).emit("prize:won", {
             periodId: draw.period_id,
             number: winningNumber,
             prize: exactMatchPrize,
-            matchType: 'exact'
+            matchType: "exact",
           });
         }
       }
@@ -268,35 +277,45 @@ class CronService {
           await db.pool.query(
             `INSERT INTO winners (draw_id, user_id, number_id, period_id, matching_digits, prize_amount)
              VALUES (?, ?, ?, ?, 6, ?)`,
-            [draw.id, winner.user_id, winner.id, draw.period_id, perNearMatchPrize]
+            [
+              draw.id,
+              winner.user_id,
+              winner.id,
+              draw.period_id,
+              perNearMatchPrize,
+            ],
           );
 
           await db.pool.query(
             `UPDATE users SET balance = balance + ?, total_earned = total_earned + ? WHERE id = ?`,
-            [perNearMatchPrize, perNearMatchPrize, winner.user_id]
+            [perNearMatchPrize, perNearMatchPrize, winner.user_id],
           );
 
           await db.pool.query(
             `UPDATE numbers SET times_won = times_won + 1, last_won_date = ? WHERE id = ?`,
-            [draw.draw_date, winner.id]
+            [draw.draw_date, winner.id],
           );
 
-          console.log(`[CRON] Near match winner: User ${winner.user_id}, Number: ${winner.number}, Prize: ${perNearMatchPrize}`);
+          console.log(
+            `[CRON] Near match winner: User ${winner.user_id}, Number: ${winner.number}, Prize: ${perNearMatchPrize}`,
+          );
 
           if (this.io) {
-            this.io.to(`user:${winner.user_id}`).emit('prize:won', {
+            this.io.to(`user:${winner.user_id}`).emit("prize:won", {
               periodId: draw.period_id,
               number: winner.number,
               prize: perNearMatchPrize,
-              matchType: 'near'
+              matchType: "near",
             });
           }
         }
       }
 
-      console.log(`[CRON] Winners processed - Exact: ${exactMatches.length}, Near: ${nearMatches.length}`);
+      console.log(
+        `[CRON] Winners processed - Exact: ${exactMatches.length}, Near: ${nearMatches.length}`,
+      );
     } catch (error) {
-      console.error('[CRON] Error processing winners:', error);
+      console.error("[CRON] Error processing winners:", error);
       throw error;
     }
   }
@@ -305,13 +324,13 @@ class CronService {
   async getCurrentDraw() {
     // Get the most recent draw that's not completed
     let [draws] = await db.pool.query(
-      `SELECT * FROM daily_draws WHERE status IN ('pending', 'revealing', 'active') ORDER BY created_at DESC LIMIT 1`
+      `SELECT * FROM daily_draws WHERE status IN ('pending', 'revealing', 'active') ORDER BY created_at DESC LIMIT 1`,
     );
 
     // If no active draw, get the most recent completed one
     if (draws.length === 0) {
       [draws] = await db.pool.query(
-        `SELECT * FROM daily_draws ORDER BY created_at DESC LIMIT 1`
+        `SELECT * FROM daily_draws ORDER BY created_at DESC LIMIT 1`,
       );
     }
 
@@ -320,18 +339,21 @@ class CronService {
     }
 
     const draw = draws[0];
-    const isComplete = draw.status === 'completed';
+    const isComplete = draw.status === "completed";
 
     // Calculate revealed digits: use the MAX of database value and time-based calculation
     // This ensures admin manual reveals are respected, while also allowing time-based auto-reveal
     const timeBasedDigits = this.calculateRevealedDigits();
     const dbDigits = draw.revealed_digits || 0;
-    const actualRevealedDigits = isComplete ? this.TOTAL_DIGITS : Math.max(timeBasedDigits, dbDigits);
+    const actualRevealedDigits = isComplete
+      ? this.TOTAL_DIGITS
+      : Math.max(timeBasedDigits, dbDigits);
 
     // SECURITY: Only send revealed portion - NEVER send full number to client
     // Mask unrevealed digits with X on the SERVER side
-    const revealedNumber = draw.winning_number.substring(0, actualRevealedDigits) +
-                          'X'.repeat(this.TOTAL_DIGITS - actualRevealedDigits);
+    const revealedNumber =
+      draw.winning_number.substring(0, actualRevealedDigits) +
+      "X".repeat(this.TOTAL_DIGITS - actualRevealedDigits);
 
     // Calculate time until next reveal
     const nextRevealIn = this.getNextRevealTime();
@@ -340,7 +362,8 @@ class CronService {
     const now = new Date();
     const today9PM = new Date(now);
     today9PM.setHours(this.REVEAL_HOUR, 0, 0, 0);
-    const timeUntilComplete = now >= today9PM ? 0 : Math.floor((today9PM - now) / 1000);
+    const timeUntilComplete =
+      now >= today9PM ? 0 : Math.floor((today9PM - now) / 1000);
 
     // Calculate remaining digits info
     const digitsRemaining = this.TOTAL_DIGITS - actualRevealedDigits;
@@ -355,12 +378,14 @@ class CronService {
 
       for (let i = actualRevealedDigits + 1; i <= this.TOTAL_DIGITS; i++) {
         // First digit is immediate at 8 PM, then each subsequent every ~10 min
-        const revealTime = new Date(today8PM.getTime() + (i - 1) * secondsPerDigit * 1000);
+        const revealTime = new Date(
+          today8PM.getTime() + (i - 1) * secondsPerDigit * 1000,
+        );
         const secondsUntil = Math.max(0, Math.floor((revealTime - now) / 1000));
         revealSchedule.push({
           digitNumber: i,
           revealsIn: secondsUntil,
-          revealTime: revealTime.toISOString()
+          revealTime: revealTime.toISOString(),
         });
       }
     }
@@ -382,19 +407,19 @@ class CronService {
       timeUntilComplete,
       isComplete,
       secondsPerDigit,
-      revealSchedule
+      revealSchedule,
     };
   }
 
   // Get current draw for ADMIN (includes full winning number)
   async getCurrentDrawAdmin() {
     let [draws] = await db.pool.query(
-      `SELECT * FROM daily_draws WHERE status IN ('pending', 'revealing', 'active') ORDER BY created_at DESC LIMIT 1`
+      `SELECT * FROM daily_draws WHERE status IN ('pending', 'revealing', 'active') ORDER BY created_at DESC LIMIT 1`,
     );
 
     if (draws.length === 0) {
       [draws] = await db.pool.query(
-        `SELECT * FROM daily_draws ORDER BY created_at DESC LIMIT 1`
+        `SELECT * FROM daily_draws ORDER BY created_at DESC LIMIT 1`,
       );
     }
 
@@ -403,12 +428,14 @@ class CronService {
     }
 
     const draw = draws[0];
-    const isComplete = draw.status === 'completed';
+    const isComplete = draw.status === "completed";
 
     // Use MAX of database value and time-based calculation
     const timeBasedDigits = this.calculateRevealedDigits();
     const dbDigits = draw.revealed_digits || 0;
-    const actualRevealedDigits = isComplete ? this.TOTAL_DIGITS : Math.max(timeBasedDigits, dbDigits);
+    const actualRevealedDigits = isComplete
+      ? this.TOTAL_DIGITS
+      : Math.max(timeBasedDigits, dbDigits);
 
     return {
       id: draw.id,
@@ -420,7 +447,7 @@ class CronService {
       revealedDigits: actualRevealedDigits,
       totalDigits: this.TOTAL_DIGITS,
       totalPool: parseFloat(draw.total_pool || 0),
-      isComplete
+      isComplete,
     };
   }
 
@@ -429,7 +456,7 @@ class CronService {
     try {
       // Get active/revealing draw
       const [draws] = await db.pool.query(
-        `SELECT * FROM daily_draws WHERE status IN ('active', 'revealing') ORDER BY created_at DESC LIMIT 1`
+        `SELECT * FROM daily_draws WHERE status IN ('active', 'revealing') ORDER BY created_at DESC LIMIT 1`,
       );
 
       if (draws.length === 0) {
@@ -441,16 +468,20 @@ class CronService {
       const timeBasedDigits = this.calculateRevealedDigits();
 
       // Only update if time-based calculation is ahead of database
-      if (timeBasedDigits > currentDbDigits && timeBasedDigits <= this.TOTAL_DIGITS) {
+      if (
+        timeBasedDigits > currentDbDigits &&
+        timeBasedDigits <= this.TOTAL_DIGITS
+      ) {
         // Update database
         await db.pool.query(
           `UPDATE daily_draws SET revealed_digits = ?, status = 'revealing' WHERE id = ?`,
-          [timeBasedDigits, draw.id]
+          [timeBasedDigits, draw.id],
         );
 
         // Calculate revealed number portion
-        const revealedNumber = draw.winning_number.substring(0, timeBasedDigits) +
-                              'X'.repeat(this.TOTAL_DIGITS - timeBasedDigits);
+        const revealedNumber =
+          draw.winning_number.substring(0, timeBasedDigits) +
+          "X".repeat(this.TOTAL_DIGITS - timeBasedDigits);
 
         // Calculate next reveal time
         const nextRevealIn = this.getNextRevealTime();
@@ -459,18 +490,20 @@ class CronService {
         const digitsRemaining = this.TOTAL_DIGITS - timeBasedDigits;
         const secondsPerDigit = Math.floor(3600 / (this.TOTAL_DIGITS - 1));
 
-        console.log(`[CRON] Auto-revealed digit ${timeBasedDigits} - ${revealedNumber}`);
+        console.log(
+          `[CRON] Auto-revealed digit ${timeBasedDigits} - ${revealedNumber}`,
+        );
 
         // Broadcast to all connected users (use same event as admin reveal)
         if (this.io) {
-          this.io.emit('draw:digit-revealed', {
+          this.io.emit("draw:digit-revealed", {
             revealedNumber,
             revealedDigits: timeBasedDigits,
             totalDigits: this.TOTAL_DIGITS,
             digitsRemaining,
             nextRevealIn,
             secondsPerDigit,
-            isAutoReveal: true
+            isAutoReveal: true,
           });
         }
 
@@ -478,46 +511,89 @@ class CronService {
           revealedDigits: timeBasedDigits,
           revealedNumber,
           digitsRemaining,
-          nextRevealIn
+          nextRevealIn,
         };
       }
 
       return null;
     } catch (error) {
-      console.error('[CRON] Error in autoRevealDigits:', error);
+      console.error("[CRON] Error in autoRevealDigits:", error);
       return null;
     }
   }
 
   // Start all cron jobs
+  // start() {
+  //   // At 8 PM: Create new draw and start revealing
+  //   cron.schedule('0 20 * * *', async () => {
+  //     console.log('[CRON] 8 PM - Creating new draw and starting reveal...');
+  //     await this.createNewDraw();
+  //   }, {
+  //     timezone: 'Asia/Kolkata'
+  //   });
+
+  //   // Every minute during reveal period (8 PM - 9 PM): Auto-reveal digits
+  //   cron.schedule('* 20 * * *', async () => {
+  //     await this.autoRevealDigits();
+  //   }, {
+  //     timezone: 'Asia/Kolkata'
+  //   });
+
+  //   // At 9 PM: Complete current draw and process winners
+  //   cron.schedule('0 21 * * *', async () => {
+  //     console.log('[CRON] 9 PM - Completing draw and processing winners...');
+  //     await this.completeAndProcessWinners();
+  //   }, {
+  //     timezone: 'Asia/Kolkata'
+  //   });
+
+  //   console.log('[CRON] Cron jobs scheduled:');
+  //   console.log('  - 8:00 PM: Generate new number, start revealing');
+  //   console.log('  - 8:00-9:00 PM: Auto-reveal digits every minute');
+  //   console.log('  - 9:00 PM: Complete reveal, process winners');
+  // }
+
   start() {
-    // At 8 PM: Create new draw and start revealing
-    cron.schedule('0 20 * * *', async () => {
-      console.log('[CRON] 8 PM - Creating new draw and starting reveal...');
-      await this.createNewDraw();
-    }, {
-      timezone: 'Asia/Kolkata'
-    });
+    // 8:00 AM: Create new draw
+    cron.schedule(
+      "0 8 * * *",
+      async () => {
+        console.log("[CRON] 8 AM - Creating new draw...");
+        await this.createNewDraw();
+      },
+      {
+        timezone: "Asia/Kolkata",
+      },
+    );
 
-    // Every minute during reveal period (8 PM - 9 PM): Auto-reveal digits
-    cron.schedule('* 20 * * *', async () => {
-      await this.autoRevealDigits();
-    }, {
-      timezone: 'Asia/Kolkata'
-    });
+    // Every hour from 3 PM to 8 PM: Auto reveal digits
+    cron.schedule(
+      "0 15-20 * * *",
+      async () => {
+        console.log("[CRON] Auto reveal digit...");
+        await this.autoRevealDigits();
+      },
+      {
+        timezone: "Asia/Kolkata",
+      },
+    );
 
-    // At 9 PM: Complete current draw and process winners
-    cron.schedule('0 21 * * *', async () => {
-      console.log('[CRON] 9 PM - Completing draw and processing winners...');
-      await this.completeAndProcessWinners();
-    }, {
-      timezone: 'Asia/Kolkata'
-    });
+    // 9:00 PM: Complete draw and process winners
+    cron.schedule(
+      "0 21 * * *",
+      async () => {
+        console.log("[CRON] 9 PM - Completing draw and processing winners...");
+        await this.completeAndProcessWinners();
+      },
+      {
+        timezone: "Asia/Kolkata",
+      },
+    );
 
-    console.log('[CRON] Cron jobs scheduled:');
-    console.log('  - 8:00 PM: Generate new number, start revealing');
-    console.log('  - 8:00-9:00 PM: Auto-reveal digits every minute');
-    console.log('  - 9:00 PM: Complete reveal, process winners');
+    console.log("[CRON] Cron jobs scheduled:");
+    console.log("  - 8:00 AM: Generate new number");
+    console.log("  - 3:00 PM to 8:00 PM: Auto reveal every hour");
+    console.log("  - 9:00 PM: Complete reveal & process winners");
   }
 
   // Manual triggers for testing
